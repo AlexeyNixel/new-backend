@@ -14,6 +14,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { PrismaService } from './prisma.service';
 import { MigrationModule } from './migration/migration.module';
 import { EventModule } from './event/event.module';
+import { LibraryExhibitionModule } from './library-exhibition/library-exhibition.module';
 import { PrismaModule } from './prisma.module';
 import { BookModule } from './book/book.module';
 import { BookCategoryModule } from './book-category/book-category.module';
@@ -62,6 +63,7 @@ import { LinkCheckModule } from './link-check/link-check.module';
     }),
     MigrationModule,
     EventModule,
+    LibraryExhibitionModule,
     BookModule,
     BookCategoryModule,
     PodcastsModule,

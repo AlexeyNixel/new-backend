@@ -607,3 +607,18 @@ model Feedback {
   @@index([authorId])
   @@map("feedback")
 }
+
+/// Выставка в календаре — анонс физической выставки в библиотеке
+/// (не путать с виртуальными выставками-файлами File.type = EXHIBITION)
+model LibraryExhibition {
+  id          String   @id @default(uuid())
+  title       String   @db.VarChar(300)
+  description String?  @db.VarChar(1000)
+  startsAt    DateTime
+  endsAt      DateTime
+  isHidden    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([startsAt, endsAt])
+  @@map("library_exhibitions")
+}

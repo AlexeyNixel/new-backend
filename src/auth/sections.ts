@@ -19,6 +19,7 @@ export const SECTIONS = {
   games: 'Игры',
   comics: 'Комиксы',
   events: 'События',
+  'library-exhibitions': 'Выставки в календаре',
   slides: 'Слайды',
   clubs: 'Клубы',
   departments: 'Отделы',
