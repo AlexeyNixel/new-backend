@@ -1,10 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import * as Minio from 'minio';
 import { ConfigService } from '@nestjs/config';
 import AdmZip from 'adm-zip';
 
+/**
+ * Сколько раз повторять запись объекта после `SignatureDoesNotMatch`. Сбой
+ * подписи на стороне хранилища (Silo) недетерминирован: тот же запрос проходит
+ * при повторе, поэтому одну ошибку не показываем пользователю, а переспрашиваем.
+ */
+const MAX_SIGNATURE_RETRIES = 5;
+
 @Injectable()
 export class MinioService {
+  private readonly logger = new Logger(MinioService.name);
   private minioClient: Minio.Client;
   private readonly bucketName: string;
 
@@ -18,7 +26,11 @@ export class MinioService {
     });
 
     this.bucketName = this.configServices.get('MINIO_BUCKET_NAME') || 'dev';
-    this.ensureBucketExists();
+    // Не ждём создания бакета в конструкторе, но и не оставляем промис без обработчика:
+    // необработанный отказ роняет процесс (Node 15+)
+    void this.ensureBucketExists().catch((e: unknown) => {
+      this.logger.error('Не удалось проверить/создать бакет', e);
+    });
   }
 
   private async ensureBucketExists() {
@@ -53,17 +65,10 @@ export class MinioService {
     type?: string,
   ) {
     try {
-      const key = this.generateFilePath(originalName, type);
-
-      const result = await this.minioClient.putObject(
-        this.bucketName,
-        key,
-        fileBuffer,
-        fileBuffer.length,
-        // Ключ именно 'Content-Type': иначе minio кладёт его в x-amz-meta-contenttype,
-        // а файл отдаётся как binary/octet-stream (с nosniff — скачивается, а не открывается)
-        { 'Content-Type': mimeType },
-      );
+      const key = this.normalizeKey(this.generateFilePath(originalName, type));
+      const result = await this.putBuffer(key, fileBuffer, {
+        'Content-Type': mimeType,
+      });
 
       // Путь `/<bucket>/<key>` без хоста — в том же формате, что хранится в File.path
       return {
@@ -120,20 +125,17 @@ export class MinioService {
       await Promise.all(
         files.slice(i, i + CONCURRENCY).map(async (file) => {
           const buffer = file.getData();
-          await this.minioClient.putObject(
-            this.bucketName,
-            `${baseMinioPath}/${file.path}`,
-            buffer,
-            buffer.length,
-            { 'Content-Type': this.getContentType(file.path) },
-          );
+          const key = this.normalizeKey(`${baseMinioPath}/${file.path}`);
+          await this.putBuffer(key, buffer, {
+            'Content-Type': this.getContentType(file.path),
+          });
         }),
       );
     }
 
     return {
       totalFiles: files.length,
-      mainHtmlPath: `/${this.bucketName}${baseMinioPath}/index.html`,
+      mainHtmlPath: `/${this.bucketName}/${this.normalizeKey(`${baseMinioPath}/index.html`)}`,
     };
   }
 
@@ -143,14 +145,67 @@ export class MinioService {
    * в том же формате, что хранится в File.path.
    */
   async putObjectAt(key: string, buffer: Buffer, contentType: string) {
-    await this.minioClient.putObject(
-      this.bucketName,
-      key,
-      buffer,
-      buffer.length,
-      { 'Content-Type': contentType },
-    );
-    return `/${this.bucketName}/${key}`;
+    const normalized = this.normalizeKey(key);
+    await this.putBuffer(normalized, buffer, {
+      'Content-Type': contentType,
+    });
+    return `/${this.bucketName}/${normalized}`;
+  }
+
+  /**
+   * Приводит ключ объекта к виду без ведущего слэша и двойных слэшей.
+   *
+   * Лишний слэш делает ключ другим (`/x` и `x` — разные объекты), а клиент
+   * minio-js нормализует путь в запросе — подпись перестаёт сходиться, и хранилище
+   * отвечает `SignatureDoesNotMatch` на каждый файл пачки.
+   */
+  private normalizeKey(key: string) {
+    return key
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .replace(/\/{2,}/g, '/');
+  }
+
+  /**
+   * Запись объекта с повтором при `SignatureDoesNotMatch`.
+   *
+   * Хранилище (Silo) изредка отвечает этой ошибкой на верно подписанный запрос —
+   * тот же самый запрос при повторе проходит. Без повтора пачка из сотен файлов
+   * (выставка iSpring) рвётся на случайном файле, а выставка остаётся
+   * недозалитой. Клиент minio сам эту ошибку не повторяет: в списке повторяемых
+   * у него только 408/429/5xx.
+   */
+  private async putBuffer(
+    key: string,
+    buffer: Buffer,
+    metaData: Record<string, string>,
+  ) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // Ключ именно 'Content-Type': иначе minio кладёт его в x-amz-meta-contenttype,
+        // а файл отдаётся как binary/octet-stream (с nosniff — скачивается, а не открывается)
+        return await this.minioClient.putObject(
+          this.bucketName,
+          key,
+          buffer,
+          buffer.length,
+          metaData,
+        );
+      } catch (e) {
+        const error = e as { code?: string; message?: string };
+        if (
+          error?.code !== 'SignatureDoesNotMatch' ||
+          attempt >= MAX_SIGNATURE_RETRIES
+        ) {
+          throw e;
+        }
+        const delay = 50 * 2 ** attempt + Math.round(Math.random() * 50);
+        this.logger.warn(
+          `Хранилище отклонило подпись запроса (${key}), повтор ${attempt + 1}/${MAX_SIGNATURE_RETRIES} через ${delay} мс`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   /**
