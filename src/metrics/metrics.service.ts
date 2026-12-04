@@ -52,7 +52,8 @@ export class MetricsService {
   constructor(private readonly config: ConfigService) {}
 
   /**
-   * Просмотры по путям за последние `days` дней: `{ '/post/slug': 3054 }`.
+   * Просмотры по путям: `{ '/post/slug': 3054 }`.
+   * `days = 0` — за всё время (Umami: `startAt=0`).
    * Список новостей должен открываться и без аналитики, поэтому вместо
    * исключения отдаём пустую карту и причину в `status`/`error`.
    */
@@ -74,7 +75,8 @@ export class MetricsService {
     }
 
     const now = Date.now();
-    const startAt = new Date(now - days * 24 * 60 * 60 * 1000);
+    // 0 — «всё время»: Umami понимает startAt=0 как начало истории сайта
+    const startAtMs = days > 0 ? now - days * 24 * 60 * 60 * 1000 : 0;
     const cacheKey = `${websiteId}:${days}`;
 
     const cached = this.cache.get(cacheKey);
@@ -92,7 +94,7 @@ export class MetricsService {
         `${baseUrl.replace(/\/+$/, '')}/api/websites/${websiteId}/metrics`,
       );
       url.searchParams.set('type', 'path');
-      url.searchParams.set('startAt', String(startAt.getTime()));
+      url.searchParams.set('startAt', String(startAtMs));
       url.searchParams.set('endAt', String(now));
       url.searchParams.set('limit', '500');
 

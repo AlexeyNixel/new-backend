@@ -13,16 +13,18 @@ export class MetricsController {
   constructor(private readonly metricsService: MetricsService) {}
 
   /**
-   * GET /api/metrics/views?days=30
+   * GET /api/metrics/views?days=0
+   * `days=0` — за всё время; без параметра — 30 дней.
    * → { days, views: { '/post/<slug>': 3054 }, status, error? }
    */
   @UseGuards(JwtAuthGuard)
   @Get('views')
   getViews(@Query('days') daysQuery?: string) {
     const parsed = Number(daysQuery);
+    // 0 — валидное значение («всё время»), поэтому проверяем отдельно
     const days =
-      Number.isFinite(parsed) && parsed > 0
-        ? Math.min(parsed, 365)
+      daysQuery !== undefined && Number.isFinite(parsed) && parsed >= 0
+        ? Math.min(parsed, 3650)
         : VIEWS_DAYS;
     return this.metricsService.getViews(days);
   }
