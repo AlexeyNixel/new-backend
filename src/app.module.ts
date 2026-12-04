@@ -30,6 +30,7 @@ import { AuditLogModule } from './audit-log/audit-log.module';
 import { ShortLinkModule } from './short-link/short-link.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { LinkCheckModule } from './link-check/link-check.module';
+import { MetricsModule } from './metrics/metrics.module';
 
 @Module({
   imports: [
@@ -78,6 +79,7 @@ import { LinkCheckModule } from './link-check/link-check.module';
     ShortLinkModule,
     FeedbackModule,
     LinkCheckModule,
+    MetricsModule,
   ],
   controllers: [AppController],
   providers: [AppService, PrismaService],
