@@ -18,9 +18,28 @@ const TOKEN_TTL_MS = 55 * 60 * 1000;
 /** Кэш ответа по одному окну — страницы списка дёргают эндпоинт подряд */
 const CACHE_TTL_MS = 60 * 1000;
 
+/** Почему просмотров нет — чтобы в интерфейсе (и в логах) была понятная причина */
+export type ViewsStatus =
+  /** данные получены */
+  | 'ok'
+  /** не заданы UMAMI_* в окружении */
+  | 'not-configured'
+  /** не удалось получить токен (неверные учётка/пароль, сеть) */
+  | 'auth-failed'
+  /** Umami ответил ошибкой */
+  | 'request-failed';
+
+export interface ViewsResult {
+  days: number;
+  views: Record<string, number>;
+  status: ViewsStatus;
+  /** Сообщение для диагностики; в интерфейс не показывается дословно */
+  error?: string;
+}
+
 interface CacheEntry {
   expiresAt: number;
-  views: Record<string, number>;
+  result: ViewsResult;
 }
 
 @Injectable()
@@ -34,32 +53,47 @@ export class MetricsService {
 
   /**
    * Просмотры по путям за последние `days` дней: `{ '/post/slug': 3054 }`.
-   * Если Umami не настроен или недоступен — пустая карта, а не ошибка:
-   * список новостей должен открываться и без аналитики.
+   * Список новостей должен открываться и без аналитики, поэтому вместо
+   * исключения отдаём пустую карту и причину в `status`/`error`.
    */
-  async getViews(days = VIEWS_DAYS): Promise<Record<string, number>> {
+  async getViews(days = VIEWS_DAYS): Promise<ViewsResult> {
+    const empty = (status: ViewsStatus, error?: string): ViewsResult => ({
+      days,
+      views: {},
+      status,
+      error,
+    });
+
     const baseUrl = this.config.get<string>('UMAMI_BASE_URL');
     const websiteId = this.config.get<string>('UMAMI_WEBSITE_ID');
-    if (!baseUrl || !websiteId) return {};
+    if (!baseUrl || !websiteId) {
+      return empty(
+        'not-configured',
+        'Не заданы UMAMI_BASE_URL и/или UMAMI_WEBSITE_ID',
+      );
+    }
 
     const now = Date.now();
     const startAt = new Date(now - days * 24 * 60 * 60 * 1000);
     const cacheKey = `${websiteId}:${days}`;
 
     const cached = this.cache.get(cacheKey);
-    if (cached && cached.expiresAt > now) return cached.views;
+    if (cached && cached.expiresAt > now) return cached.result;
 
     try {
       const token = await this.getToken();
-      if (!token) return {};
+      if (!token) {
+        return empty('auth-failed', 'Не удалось авторизоваться в Umami API');
+      }
 
-      // Umami принимает ISO-даты и сам приводит их к времени сервера
+      // Umami ждёт unix-время в миллисекундах числом; ISO-строки он не разбирает
+      // и отвечает 400, из-за чего колонка оставалась пустой
       const url = new URL(
         `${baseUrl.replace(/\/+$/, '')}/api/websites/${websiteId}/metrics`,
       );
       url.searchParams.set('type', 'path');
-      url.searchParams.set('startAt', startAt.toISOString());
-      url.searchParams.set('endAt', new Date(now).toISOString());
+      url.searchParams.set('startAt', String(startAt.getTime()));
+      url.searchParams.set('endAt', String(now));
       url.searchParams.set('limit', '500');
 
       const response = await fetch(url, {
@@ -67,8 +101,11 @@ export class MetricsService {
         signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
-        this.logger.warn(`Umami metrics: HTTP ${response.status}`);
-        return {};
+        // тело ответа Umami объясняет причину (неверный type, пустой период и т.п.)
+        const body = await response.text().catch(() => '');
+        const error = `HTTP ${response.status}${body ? `: ${body.slice(0, 300)}` : ''}`;
+        this.logger.warn(`Umami metrics: ${error}`);
+        return empty('request-failed', error);
       }
 
       const rows = (await response.json()) as Array<{
@@ -81,12 +118,14 @@ export class MetricsService {
         views[row.x] = Number(row.y ?? 0);
       }
 
-      this.cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, views });
-      return views;
+      const result: ViewsResult = { days, views, status: 'ok' };
+      this.cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, result });
+      return result;
     } catch (error) {
       // сеть / таймаут / не-JSON — админка не должна падать из-за аналитики
-      this.logger.warn(`Umami metrics недоступны: ${(error as Error).message}`);
-      return {};
+      const message = (error as Error).message;
+      this.logger.warn(`Umami metrics недоступны: ${message}`);
+      return empty('request-failed', message);
     }
   }
 

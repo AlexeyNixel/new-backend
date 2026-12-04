@@ -14,16 +14,16 @@ export class MetricsController {
 
   /**
    * GET /api/metrics/views?days=30
-   * → { days, views: { '/post/<slug>': 3054 } }
+   * → { days, views: { '/post/<slug>': 3054 }, status, error? }
    */
   @UseGuards(JwtAuthGuard)
   @Get('views')
-  async getViews(@Query('days') daysQuery?: string) {
+  getViews(@Query('days') daysQuery?: string) {
     const parsed = Number(daysQuery);
     const days =
       Number.isFinite(parsed) && parsed > 0
         ? Math.min(parsed, 365)
         : VIEWS_DAYS;
-    return { days, views: await this.metricsService.getViews(days) };
+    return this.metricsService.getViews(days);
   }
 }
