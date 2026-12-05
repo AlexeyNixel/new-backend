@@ -7,6 +7,8 @@ export class CreateEventDto {
   age: number;
   place: string;
   eventTime: Date;
+  /** Время окончания (необязательное); null — не указано */
+  eventTimeEnd?: Date | null;
   /** Тип события для афиши; null — не указан (сайт угадывает по названию) */
   category?: EventCategoryValue | null;
   isDeleted: boolean;

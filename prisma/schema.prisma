@@ -151,6 +151,8 @@ model Event {
   age       Int?
   place     String
   eventTime DateTime
+  /// Время окончания события (необязательное), хранится так же «наивно», как eventTime
+  eventTimeEnd DateTime?
   /// Тип события для афиши (цвет плаката и фильтр); null — не указан, сайт угадывает по названию
   category  EventCategory?
   createdAt DateTime       @default(now())
