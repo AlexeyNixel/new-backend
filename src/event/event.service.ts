@@ -10,7 +10,6 @@ import { ResponseService } from '../common/services/response.service';
 import { v4 } from 'uuid';
 import { assertEventCategory } from './utils/event-category.utils';
 import { normalizeTicketUrl } from './utils/event-ticket-url.utils';
-import { syncTicketBlock } from './utils/event-ticket-block.utils';
 
 @Injectable()
 export class EventService {
@@ -30,12 +29,8 @@ export class EventService {
         id: v4(),
         ...rest,
         ticketUrl: normalizedTicketUrl,
-        // ссылка дублируется блоком «Купить билет» в описании — как редакторы делали вручную
-        content: syncTicketBlock(
-          createEventDto.content,
-          normalizedTicketUrl,
-          !!createEventDto.isPushkin,
-        ),
+        // Блок «На это событие можно купить билет…» в описание не пишем:
+        // его выводит сайт и только на странице «Пушкинская карта»
       },
     });
   }
@@ -107,37 +102,12 @@ export class EventService {
     const { ticketUrl, ...rest } = updateEventDto;
     const normalizedTicketUrl = normalizeTicketUrl(ticketUrl);
 
-    const current = await this.prismaService.event.findUnique({
-      where: { id },
-      select: { content: true, ticketUrl: true, isPushkin: true },
-    });
-
-    // Описание переписываем, только если меняется ссылка, признак карты или сам текст
-    const touchesTicket =
-      normalizedTicketUrl !== undefined ||
-      updateEventDto.isPushkin !== undefined ||
-      updateEventDto.content !== undefined;
-
-    const contentData =
-      current && touchesTicket
-        ? {
-            content: syncTicketBlock(
-              updateEventDto.content ?? current.content,
-              normalizedTicketUrl === undefined
-                ? current.ticketUrl
-                : normalizedTicketUrl,
-              updateEventDto.isPushkin ?? current.isPushkin,
-            ),
-          }
-        : {};
-
     return this.prismaService.event.update({
       where: {
         id: id,
       },
       data: {
         ...rest,
-        ...contentData,
         // undefined — поле не трогаем, null — очищаем ссылку
         ...(normalizedTicketUrl === undefined
           ? {}
